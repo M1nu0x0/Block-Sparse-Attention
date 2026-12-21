@@ -1,0 +1,61 @@
+name: build-wheel
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to upload wheels to (empty = artifact only)"
+        required: false
+        default: ""
+  push:
+    tags: ["wheel-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ["80", "86", "90"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install CUDA toolkit 13.0
+        uses: Jimver/cuda-toolkit@v0.2.35
+        with:
+          cuda: "13.0.0"
+          method: network
+          sub-packages: '["nvcc", "cudart-dev", "libraries-dev"]'
+      - name: Install PyTorch 2.14.1 cu130
+        run: |
+          pip install --upgrade pip packaging ninja setuptools wheel
+          pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+          python -c "import torch; print(torch.__version__, torch.version.cuda)"
+      - name: Build wheel (sm${{ matrix.arch }})
+        env:
+          BLOCK_SPARSE_ATTN_CUDA_ARCHS: ${{ matrix.arch }}
+          MAX_JOBS: "2"
+        run: |
+          python setup.py bdist_wheel
+          ls -la dist/
+          for f in dist/*.whl; do mv "$f" "${f%.whl}+sm${{ matrix.arch }}.whl"; done
+          ls -la dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-sm${{ matrix.arch }}
+          path: dist/*.whl
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "Block-Sparse-Attention wheels built with C++20 for PyTorch 2.14.1+cu130, Python 3.13, CUDA 13.0. Pick the wheel matching your GPU arch: sm80 (A100), sm86 (RTX 30xx/A10), sm90 (H100/H200). BSD-3-Clause, see LICENSE."
+          gh release upload "$TAG" dist/*.whl --clobber
