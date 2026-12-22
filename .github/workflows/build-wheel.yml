@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ["80", "86", "90"]
+        arch: ["75", "80", "86", "90"]
     steps:
       - uses: actions/checkout@v4
         with:
